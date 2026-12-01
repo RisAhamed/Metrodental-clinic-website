@@ -39,11 +39,23 @@ CREATE TABLE IF NOT EXISTS orders (
   courier              VARCHAR(100),
   razorpay_order_id    VARCHAR(100),
   razorpay_payment_id  VARCHAR(100),
+  cancellation_reason  VARCHAR(100),
+  cancellation_details VARCHAR(500),
+  refund_method        VARCHAR(30),
+  refund_status        VARCHAR(30),
+  refund_id            VARCHAR(100),
+  cancelled_at         TIMESTAMPTZ,
   failure_reason       TEXT,                            -- why a UPI/card payment failed (nullable)
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Idempotent migrations for databases created before these columns existed.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancellation_reason VARCHAR(100);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancellation_details VARCHAR(500);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_method VARCHAR(30);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_status VARCHAR(30);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_id VARCHAR(100);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 CREATE INDEX IF NOT EXISTS orders_user_idx ON orders(user_id);
 CREATE INDEX IF NOT EXISTS orders_paid_idx ON orders(payment_status, paid_at DESC);

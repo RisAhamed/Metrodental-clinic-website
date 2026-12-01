@@ -26,6 +26,15 @@ export default function OrderTimeline({ order }) {
     )
   }
 
+  if (order.status === 'CANCELLATION_REQUESTED') {
+    return (
+      <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p className="font-semibold">Cancellation requested.</p>
+        <p className="mt-1">The clinic is reviewing your request. Your refund should reach you within 2 banking days after approval.</p>
+      </div>
+    )
+  }
+
   const cancelled = order.status === 'CANCELLED' || order.status === 'PAYMENT_FAILED'
   const currentIndex = STEPS.indexOf(order.status)
   const history = [...(order.history || [])].reverse()

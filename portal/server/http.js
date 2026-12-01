@@ -1,7 +1,7 @@
 import { dispatch, handleWebhook } from './app.js'
 import { getUserFromRequest } from './auth.js'
 
-const MAX_BODY = 1_000_000
+const MAX_BODY = 8_000_000
 
 function readRaw(req) {
   return new Promise((resolve, reject) => {

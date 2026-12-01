@@ -20,9 +20,10 @@ export const STATUSES = [
   'SHIPPED',
   'OUT_FOR_DELIVERY',
   'DELIVERED',
+  'CANCELLATION_REQUESTED',
   'CANCELLED',
 ]
-const ADMIN_STATUSES = STATUSES.filter((s) => !['PENDING_PAYMENT', 'FAILED', 'PAID'].includes(s))
+const ADMIN_STATUSES = STATUSES.filter((s) => !['PENDING_PAYMENT', 'FAILED', 'PAID', 'CANCELLATION_REQUESTED'].includes(s))
 const rank = (s) => STATUSES.indexOf(s)
 
 // ---------------------------------------------------------------- DTO helpers
@@ -52,6 +53,12 @@ async function hydrate(conn, rows) {
     courier: o.courier,
     customer: { name: o.customer_name, email: o.customer_email, phone: o.customer_phone },
     razorpayPaymentId: o.razorpay_payment_id,
+    cancellationReason: o.cancellation_reason,
+    cancellationDetails: o.cancellation_details,
+    refundMethod: o.refund_method,
+    refundStatus: o.refund_status,
+    refundId: o.refund_id,
+    cancelledAt: o.cancelled_at,
     items: items
       .filter((i) => i.order_id === o.id)
       .map((i) => ({
@@ -245,6 +252,61 @@ export async function myOrder(user, rawId) {
   return loadOne(db, o.id)
 }
 
+export async function requestCancellation(user, rawId, body = {}) {
+  const reason = clean(body.reason)
+  const details = clean(body.details)
+  const method = clean(body.refundMethod)
+  if (!['NOT_NEEDED', 'BOUGHT_ELSEWHERE', 'WRONG_PRODUCT', 'OTHER'].includes(reason)) throw bad('Choose a cancellation reason')
+  if (!['RAZORPAY', 'GPAY', 'BANK', 'OTHER'].includes(method)) throw bad('Choose a refund method')
+  if (details && details.length > 500) throw bad('Cancellation details are too long')
+  return tx(async (c) => {
+    const { rows } = await c.query(`SELECT * FROM orders WHERE id=$1 AND user_id=$2 FOR UPDATE`, [parseId(rawId, 'Order not found'), user.id])
+    const order = rows[0]
+    if (!order) throw new ApiError(404, 'Order not found')
+    if (order.payment_status !== 'PAID' || !['PAID', 'PROCESSING'].includes(order.status)) throw bad('This order cannot be cancelled now')
+    await c.query(
+      `UPDATE orders SET status='CANCELLATION_REQUESTED', cancellation_reason=$2, cancellation_details=$3,
+         refund_method=$4, refund_status='REQUESTED', updated_at=now() WHERE id=$1`,
+      [order.id, reason, details, method],
+    )
+    await addEvent(c, order.id, 'CANCELLATION_REQUESTED', 'Cancellation and refund requested by customer.')
+    return loadOne(c, order.id)
+  })
+}
+
+export async function prepareRefund(rawId, body = {}) {
+  const id = parseId(rawId, 'Order not found')
+  return tx(async (c) => {
+    const { rows } = await c.query(`SELECT * FROM orders WHERE id=$1 FOR UPDATE`, [id])
+    const order = rows[0]
+    if (!order || order.payment_status !== 'PAID' || order.status !== 'CANCELLATION_REQUESTED') throw bad('This order is not awaiting a refund')
+    if (order.refund_status === 'REFUNDED') throw bad('This order is already refunded')
+    const method = clean(body.refundMethod) || order.refund_method
+    if (!['RAZORPAY', 'GPAY', 'BANK', 'OTHER'].includes(method)) throw bad('Choose a refund method')
+    return { method, paymentId: order.razorpay_payment_id, amountPaise: toPaise(order.total_amount), notes: { refund_method: method, order_id: String(id) } }
+  })
+}
+
+export async function completeRefund(rawId, body = {}) {
+  const id = parseId(rawId, 'Order not found')
+  return tx(async (c) => {
+    const { rows } = await c.query(`SELECT * FROM orders WHERE id=$1 FOR UPDATE`, [id])
+    const order = rows[0]
+    if (!order) throw new ApiError(404, 'Order not found')
+    const method = clean(body.refundMethod) || order.refund_method
+    await c.query(
+      `UPDATE orders SET status='CANCELLED', payment_status='REFUNDED', refund_method=$2,
+         refund_status='REFUNDED', refund_id=$3, cancelled_at=now(), updated_at=now() WHERE id=$1`,
+      [id, method, clean(body.refundId) || null],
+    )
+    const { rows: items } = await c.query(`SELECT * FROM order_items WHERE order_id=$1`, [id])
+    await c.query(`SELECT id FROM products WHERE id=ANY($1) ORDER BY id FOR UPDATE`, [items.map((i) => i.product_id)])
+    for (const item of items) await c.query(`UPDATE products SET stock=stock+$2, updated_at=now() WHERE id=$1`, [item.product_id, item.quantity])
+    await addEvent(c, id, 'CANCELLED', 'Refund issued. It should reach the customer within 2 banking days.')
+    return loadOne(c, id)
+  })
+}
+
 /**
  * Re-open the payment window for an unpaid order.
  * A FAILED order gets a BRAND NEW Razorpay order id (a failed UPI QR cannot be paid),
@@ -381,7 +443,7 @@ function defaultNote(status, tracking, courier) {
     case 'DELIVERED':
       return 'Your order has been delivered.'
     case 'CANCELLED':
-      return 'Your order was cancelled. Any payment will be refunded to the original payment method.'
+      return 'Refund issued. It should reach the customer within 2 banking days.'
     default:
       return 'Status updated.'
   }
@@ -398,6 +460,7 @@ export async function adminUpdateStatus(rawId, body = {}) {
 
     if (current === 'DELIVERED' || current === 'CANCELLED') throw bad('This order is already closed')
     if (!ADMIN_STATUSES.includes(target)) throw bad('Invalid status')
+    if (target === 'CANCELLED' && current !== 'CANCELLATION_REQUESTED') throw bad('Use the customer refund request before cancelling a paid order')
     if (target !== 'CANCELLED' && rank(target) < rank(current)) throw bad('Status can only move forward')
 
     const tracking = clean(body.trackingNumber) ?? order.tracking_number

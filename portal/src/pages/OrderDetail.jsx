@@ -6,7 +6,7 @@ import api, { errorMessage } from '../lib/api'
 import { usePaymentFlow } from '../hooks/usePaymentFlow'
 import { useAuth } from '../context/AuthContext'
 import { formatDateTime, money } from '../lib/format'
-import { ErrorState, ProductImage, Spinner, StatusBadge } from '../components/ui'
+import { ErrorState, Modal, ProductImage, Spinner, StatusBadge } from '../components/ui'
 import OrderTimeline from '../components/OrderTimeline'
 
 export default function OrderDetail() {
@@ -15,6 +15,9 @@ export default function OrderDetail() {
   const [order, setOrder] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const [cancelForm, setCancelForm] = useState({ reason: 'NOT_NEEDED', details: '', refundMethod: 'RAZORPAY' })
+  const [cancelling, setCancelling] = useState(false)
 
   const load = useCallback(() => {
     setError('')
@@ -62,6 +65,21 @@ export default function OrderDetail() {
       await load()
     } catch (err) {
       toast.error(errorMessage(err))
+    }
+  }
+
+  const requestCancellation = async (e) => {
+    e.preventDefault()
+    setCancelling(true)
+    try {
+      const res = await api.post(`/api/orders/${id}/cancel`, cancelForm)
+      setOrder(res.data)
+      setCancelOpen(false)
+      toast.success('Cancellation requested. Refunds are processed within 2 banking days.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setCancelling(false)
     }
   }
 
@@ -125,6 +143,23 @@ export default function OrderDetail() {
         </div>
       )}
 
+      {['PAID', 'PROCESSING'].includes(order.status) && (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-200 bg-red-50 p-5">
+          <div>
+            <p className="font-semibold text-red-900">Need to cancel this order?</p>
+            <p className="text-sm text-red-700">Tell us why and choose how you want the refund handled.</p>
+          </div>
+          <button onClick={() => setCancelOpen(true)} className="btn-danger">Request cancellation</button>
+        </div>
+      )}
+
+      {order.status === 'CANCELLATION_REQUESTED' && (
+        <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+          <p className="font-semibold">Cancellation requested</p>
+          <p className="mt-1">The clinic is reviewing your request. Once approved, your refund should reach you within 2 banking days.</p>
+        </div>
+      )}
+
       <div className="mt-8 grid gap-8 lg:grid-cols-[1.2fr,1fr]">
         <div className="space-y-8">
           <section className="card p-6 sm:p-8">
@@ -172,6 +207,40 @@ export default function OrderDetail() {
           </section>
         </div>
       </div>
+
+      {cancelOpen && (
+        <Modal title="Request cancellation and refund" onClose={() => !cancelling && setCancelOpen(false)}>
+          <form onSubmit={requestCancellation} className="space-y-5">
+            <div>
+              <label htmlFor="cancel-reason" className="label">Why are you cancelling?</label>
+              <select id="cancel-reason" value={cancelForm.reason} onChange={(e) => setCancelForm((f) => ({ ...f, reason: e.target.value }))} className="input">
+                <option value="NOT_NEEDED">I no longer need the product</option>
+                <option value="BOUGHT_ELSEWHERE">I bought it from someone else</option>
+                <option value="WRONG_PRODUCT">The product is wrong</option>
+                <option value="OTHER">Other reason</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="cancel-details" className="label">Additional details</label>
+              <textarea id="cancel-details" maxLength={500} value={cancelForm.details} onChange={(e) => setCancelForm((f) => ({ ...f, details: e.target.value }))} className="input" rows={3} />
+            </div>
+            <div>
+              <label htmlFor="refund-method" className="label">Preferred refund method</label>
+              <select id="refund-method" value={cancelForm.refundMethod} onChange={(e) => setCancelForm((f) => ({ ...f, refundMethod: e.target.value }))} className="input">
+                <option value="RAZORPAY">Original Razorpay payment</option>
+                <option value="GPAY">GPay / UPI</option>
+                <option value="BANK">Bank transfer</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+            <p className="rounded-xl bg-sand-50 px-4 py-3 text-xs text-ink-600">Refunds are reviewed by the clinic and normally reach you within 2 banking days after approval.</p>
+            <div className="flex justify-end gap-3">
+              <button type="button" onClick={() => setCancelOpen(false)} className="btn-outline">Keep order</button>
+              <button disabled={cancelling} className="btn-danger">{cancelling ? 'Sending...' : 'Send request'}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   )
 }

@@ -7,14 +7,14 @@ import { formatDateTime, money, STATUS_LABELS } from '../../lib/format'
 import { EmptyState, ErrorState, Modal, ProductImage, Spinner, StatusBadge } from '../../components/ui'
 import OrderTimeline from '../../components/OrderTimeline'
 
-const FILTERS = ['', 'PAID', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']
+const FILTERS = ['', 'PAID', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLATION_REQUESTED', 'CANCELLED']
 
 // The next step an admin can move an order to
 const NEXT = {
-  PAID: ['PROCESSING', 'SHIPPED', 'CANCELLED'],
-  PROCESSING: ['SHIPPED', 'CANCELLED'],
-  SHIPPED: ['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'],
-  OUT_FOR_DELIVERY: ['DELIVERED', 'CANCELLED'],
+  PAID: ['PROCESSING', 'SHIPPED'],
+  PROCESSING: ['SHIPPED'],
+  SHIPPED: ['OUT_FOR_DELIVERY', 'DELIVERED'],
+  OUT_FOR_DELIVERY: ['DELIVERED'],
 }
 
 function OrderPanel({ order, onChanged }) {
@@ -26,6 +26,8 @@ function OrderPanel({ order, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [refunding, setRefunding] = useState(false)
+  const [refundReference, setRefundReference] = useState('')
 
   const s = order.shipping
 
@@ -53,6 +55,20 @@ function OrderPanel({ order, onChanged }) {
     }
   }
 
+  const refund = async () => {
+    if (refunding) return
+    setRefunding(true)
+    try {
+      const res = await api.post(`/api/admin/orders/${order.id}/refund`, { refundMethod: order.refundMethod, refundReference })
+      toast.success(`Order #${order.id} cancelled and refund started`)
+      onChanged(res.data)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setRefunding(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -76,6 +92,18 @@ function OrderPanel({ order, onChanged }) {
           <p className="text-ink-500">{s.phone}</p>
         </div>
       </div>
+
+      {order.status === 'CANCELLATION_REQUESTED' && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+          <p className="font-semibold">Customer requested cancellation</p>
+          <p className="mt-1">Reason: {order.cancellationReason || 'Not provided'}</p>
+          {order.cancellationDetails && <p className="mt-1">Details: {order.cancellationDetails}</p>}
+          <p className="mt-1">Preferred refund: {order.refundMethod || 'Original payment'}</p>
+          {order.refundMethod !== 'RAZORPAY' && <input value={refundReference} onChange={(e) => setRefundReference(e.target.value)} maxLength={100} className="input mt-4" placeholder="Manual refund reference (GPay/bank)" />}
+          <button onClick={refund} disabled={refunding} className="btn-danger mt-4">{refunding ? 'Processing refund...' : order.refundMethod === 'RAZORPAY' ? 'Approve cancellation and refund' : 'Mark manual refund complete'}</button>
+          <p className="mt-2 text-xs">Razorpay refunds are processed automatically. GPay/bank refunds require the admin to complete them and enter the provider reference.</p>
+        </div>
+      )}
 
       <div>
         <p className="label">Items</p>

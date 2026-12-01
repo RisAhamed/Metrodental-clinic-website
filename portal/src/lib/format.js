@@ -39,6 +39,7 @@ export const STATUS_LABELS = {
   SHIPPED: 'Shipped',
   OUT_FOR_DELIVERY: 'Out for delivery',
   DELIVERED: 'Delivered',
+  CANCELLATION_REQUESTED: 'Cancellation requested',
   CANCELLED: 'Cancelled',
   PAYMENT_FAILED: 'Payment failed - refunded',
 }
@@ -51,6 +52,7 @@ export const STATUS_STYLES = {
   SHIPPED: 'bg-violet-100 text-violet-800',
   OUT_FOR_DELIVERY: 'bg-orange-100 text-orange-800',
   DELIVERED: 'bg-emerald-100 text-emerald-800',
+  CANCELLATION_REQUESTED: 'bg-amber-100 text-amber-800',
   CANCELLED: 'bg-red-100 text-red-700',
   PAYMENT_FAILED: 'bg-red-100 text-red-700',
 }

@@ -1,8 +1,8 @@
 import { ensureSchema, db } from './db.js'
 import * as orders from './orders.js'
 import * as products from './products.js'
-import { createImageUpload } from './r2.js'
-import { verifyWebhookSignature } from './razorpay.js'
+import { uploadImage } from './r2.js'
+import { refundPayment, verifyWebhookSignature } from './razorpay.js'
 import { ApiError } from './util.js'
 
 /**
@@ -34,6 +34,7 @@ const routes = [
   ['GET', /^\/api\/products\/([^/]+)$/, 'public', ({ m }) => products.getProduct(m[1])],
 
   ['POST', /^\/api\/orders$/, 'user', ({ user, body }) => orders.createOrder(user, body)],
+  ['POST', /^\/api\/orders\/([^/]+)\/cancel$/, 'user', ({ user, m, body }) => orders.requestCancellation(user, m[1], body)],
   ['GET', /^\/api\/orders$/, 'user', ({ user }) => orders.myOrders(user)],
   ['GET', /^\/api\/orders\/([^/]+)$/, 'user', ({ user, m }) => orders.myOrder(user, m[1])],
   ['POST', /^\/api\/orders\/([^/]+)\/pay$/, 'user', ({ user, m }) => orders.paymentInfo(user, m[1])],
@@ -42,6 +43,14 @@ const routes = [
   ['GET', /^\/api\/admin\/stats$/, 'admin', () => orders.adminStats()],
   ['GET', /^\/api\/admin\/orders$/, 'admin', ({ query }) => orders.adminList(query.status || undefined)],
   ['PUT', /^\/api\/admin\/orders\/([^/]+)\/status$/, 'admin', ({ m, body }) => orders.adminUpdateStatus(m[1], body)],
+  ['POST', /^\/api\/admin\/orders\/([^/]+)\/refund$/, 'admin', async ({ m, body }) => {
+    const result = await orders.prepareRefund(m[1], body)
+    const refund = result.method === 'RAZORPAY'
+      ? await refundPayment(result.paymentId, result.amountPaise, result.notes)
+      : { id: body?.refundId || body?.refundReference }
+    if (!refund.id) throw new ApiError(400, 'Enter the manual refund reference before completing this refund')
+    return orders.completeRefund(m[1], { ...body, refundId: refund.id })
+  }],
   ['GET', /^\/api\/admin\/products$/, 'admin', () => products.listProducts()],
   ['POST', /^\/api\/admin\/products$/, 'admin', async ({ body }) => ({ __status: 201, data: await products.createProduct(body) })],
   ['PUT', /^\/api\/admin\/products\/([^/]+)$/, 'admin', ({ m, body }) => products.updateProduct(m[1], body)],
@@ -50,7 +59,7 @@ const routes = [
     return { __status: 204 }
   }],
   ['POST', /^\/api\/admin\/uploads\/image$/, 'admin', ({ body }) =>
-    createImageUpload({ contentType: body?.contentType, size: Number(body?.size) })],
+    uploadImage({ contentType: body?.contentType, size: Number(body?.size), data: body?.data })],
 ]
 
 /** Returns { status, json }. `getUser(req)` is injected so tests can fake the login. */

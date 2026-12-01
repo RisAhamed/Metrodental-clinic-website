@@ -35,21 +35,25 @@ function ProductForm({ initial, onSaved, onCancel }) {
       setError('Please choose a JPG, PNG or WebP image.')
       return
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Image is too large (max 5 MB).')
+    if (file.size > 3 * 1024 * 1024) {
+      setError('Image is too large (max 3 MB).')
       return
     }
     setUploading(true)
     setError('')
     try {
-      // 1) ask our server for a signed upload address, 2) send the photo straight to Cloudflare R2
-      const { data } = await api.post('/api/admin/uploads/image', { contentType: file.type, size: file.size })
-      const put = await fetch(data.uploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file })
-      if (!put.ok) throw new Error('upload failed')
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      let binary = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      const { data } = await api.post('/api/admin/uploads/image', {
+        contentType: file.type,
+        size: file.size,
+        data: btoa(binary),
+      })
       setForm((f) => ({ ...f, imageUrl: data.url }))
       toast.success('Image uploaded')
     } catch (err) {
-      setError(err?.response ? errorMessage(err) : 'Could not upload the photo. Check your Cloudflare R2 CORS and public URL settings.')
+      setError(err?.response ? errorMessage(err) : 'Could not upload the photo. Check your Cloudflare R2 settings.')
     } finally {
       setUploading(false)
     }
@@ -90,7 +94,7 @@ function ProductForm({ initial, onSaved, onCancel }) {
             <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="btn-outline btn-sm">
               <ImagePlus size={15} /> {uploading ? 'Uploading...' : form.imageUrl ? 'Change image' : 'Upload image'}
             </button>
-            <p className="mt-2 text-xs text-ink-500">JPG, PNG or WebP, up to 5 MB.</p>
+            <p className="mt-2 text-xs text-ink-500">JPG, PNG or WebP, up to 3 MB.</p>
           </div>
         </div>
       </div>

@@ -27,6 +27,26 @@ export async function createRazorpayOrder(amountPaise, receipt) {
   return data.id
 }
 
+export async function refundPayment(paymentId, amountPaise, notes = {}) {
+  if (!keyId() || !keySecret() || !paymentId) throw new ApiError(502, 'Refunds are not configured yet.')
+  let res
+  try {
+    res = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Basic ' + Buffer.from(`${keyId()}:${keySecret()}`).toString('base64'),
+      },
+      body: JSON.stringify({ amount: amountPaise, notes }),
+    })
+  } catch {
+    throw new ApiError(502, 'Could not start the refund. Please try again.')
+  }
+  const data = await res.json().catch(() => null)
+  if (!res.ok || !data?.id) throw new ApiError(502, 'Could not start the refund. Please try again.')
+  return data
+}
+
 function hmacMatches(data, secret, providedHex) {
   if (!secret || !providedHex) return false
   const expected = crypto.createHmac('sha256', secret).update(data).digest('hex')
